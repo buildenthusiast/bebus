@@ -47,15 +47,23 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
         return Day(runs, conns).also { cached = date to it }
     }
 
-    /** Най-ранно пристигане в [to] при тръгване от [from] не по-рано от [start] (минути). */
-    fun earliest(from: Int, to: Int, date: LocalDate, start: Int): Journey? {
+    private class Hit(val conn: Conn, val board: Conn)
+
+    /**
+     * Най-ранно пристигане в [to] при тръгване от [from] не по-рано от [start] (минути).
+     * Брои и влаковете (до [maxLegs]): при еднакво пристигане печели връзката с по-малко прекачвания.
+     */
+    fun earliest(from: Int, to: Int, date: LocalDate, start: Int, maxLegs: Int = 4): Journey? {
         if (from == to) return null
         val d = day(date)
         val inf = Int.MAX_VALUE
-        val arrival = IntArray(tt.stops.size) { inf }
-        val inConn = arrayOfNulls<Conn>(tt.stops.size)
-        val boarded = arrayOfNulls<Conn>(d.runs.size)
-        arrival[from] = start
+        val n = tt.stops.size
+        // arrival[k][s]: най-ранно пристигане в s с най-много k влака.
+        val arrival = Array(maxLegs + 1) { IntArray(n) { inf } }
+        val hits = Array(maxLegs + 1) { arrayOfNulls<Hit>(n) }
+        for (k in 0..maxLegs) arrival[k][from] = start
+        val boardLegs = IntArray(d.runs.size) { inf }
+        val boardConn = arrayOfNulls<Conn>(d.runs.size)
 
         var lo = 0
         var hi = d.conns.size
@@ -63,32 +71,43 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
             val mid = (lo + hi) ushr 1
             if (d.conns[mid].dep < start) lo = mid + 1 else hi = mid
         }
-        for (k in lo until d.conns.size) {
-            val c = d.conns[k]
-            if (arrival[to] != inf && c.dep >= arrival[to]) break
-            val onBoard = boarded[c.run] != null
-            if (!onBoard) {
-                val a = arrival[c.fromStop]
+        for (i in lo until d.conns.size) {
+            val c = d.conns[i]
+            val best = arrival[maxLegs][to]
+            if (best != inf && c.dep > best) break
+            // Може ли да се качим тук с по-малко влака, отколкото досега?
+            val cur = boardLegs[c.run]
+            for (k in 1 until minOf(cur, maxLegs + 1)) {
+                val a = arrival[k - 1][c.fromStop]
                 if (a == inf) continue
                 val ready = if (c.fromStop == from) start else a + minChange
-                if (ready > c.dep) continue
-                boarded[c.run] = c
+                if (ready <= c.dep) {
+                    boardLegs[c.run] = k
+                    boardConn[c.run] = c
+                    break
+                }
             }
-            if (c.toStop != from && c.arr < arrival[c.toStop]) {
-                arrival[c.toStop] = c.arr
-                inConn[c.toStop] = c
+            val k0 = boardLegs[c.run]
+            if (k0 == inf || c.toStop == from) continue
+            val hit = Hit(c, boardConn[c.run]!!)
+            for (k in k0..maxLegs) {
+                if (c.arr < arrival[k][c.toStop]) {
+                    arrival[k][c.toStop] = c.arr
+                    hits[k][c.toStop] = hit
+                } else break
             }
         }
-        if (arrival[to] == inf) return null
+        val best = arrival[maxLegs][to]
+        if (best == inf) return null
+        var k = (1..maxLegs).first { arrival[it][to] == best }
 
         val legs = ArrayList<Leg>()
         var s = to
-        var guard = 0
-        while (s != from && guard++ < 30) {
-            val c = inConn[s] ?: return null
-            val b = boarded[c.run] ?: return null
-            legs += Leg(d.runs[c.run], b.fromIdx, c.fromIdx + 1)
-            s = b.fromStop
+        while (s != from && k > 0) {
+            val h = hits[k][s] ?: return null
+            legs += Leg(d.runs[h.conn.run], h.board.fromIdx, h.conn.fromIdx + 1)
+            s = h.board.fromStop
+            k--
         }
         if (s != from) return null
         legs.reverse()
@@ -97,7 +116,8 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
 
     /**
      * Няколко връзки за деня от [start] нататък. За всяко време на пристигане се взима
-     * възможно най-късното тръгване (без излишно чакане на гарата).
+     * възможно най-късното тръгване (без излишно чакане на гарата). Явно безсмислени
+     * обиколки (много по-дълги от най-бързата връзка) се махат.
      */
     fun search(from: Int, to: Int, date: LocalDate, start: Int, max: Int = 10): List<Journey> {
         val out = ArrayList<Journey>()
@@ -111,7 +131,8 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
             out += j
             t = j.dep + 1
         }
-        return out
+        val fastest = out.minOfOrNull { it.duration } ?: return out
+        return out.filter { it.duration <= maxOf(fastest * 2, fastest + 90) }
     }
 
     /** Заминаващи от гара след [start] (табло). */
