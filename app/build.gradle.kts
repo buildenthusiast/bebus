@@ -1,3 +1,5 @@
+import java.util.zip.GZIPInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +13,8 @@ val keystore: String? = System.getenv("KEYSTORE_FILE")
 // Кога е направено вграденото разписание (от tools/gtfs2pack.py). Приложението сваля по-ново от GitHub Releases.
 val dataGenerated: String = run {
     val f = file("src/main/assets/bebus-data.json.gz")
-    if (!f.exists()) "" else java.util.zip.GZIPInputStream(f.inputStream()).bufferedReader().use { r ->
-        val head = CharArray(400).let { buf -> String(buf, 0, r.read(buf).coerceAtLeast(0)) }
+    if (!f.exists()) "" else GZIPInputStream(f.inputStream()).bufferedReader().use { r ->
+        val head = CharArray(400).let { buf: CharArray -> String(buf, 0, r.read(buf).coerceAtLeast(0)) }
         Regex("\"generated\":\"([^\"]+)\"").find(head)?.groupValues?.get(1) ?: ""
     }
 }
