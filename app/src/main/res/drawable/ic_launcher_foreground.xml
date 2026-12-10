@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BE Bus: предница на влак/автобус (тюркоазен акцент) и златната дъга на BE отдолу вдясно. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- каросерия -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M40,30 L68,30 Q74,30 74,36 L74,68 Q74,72 70,72 L38,72 Q34,72 34,68 L34,36 Q34,30 40,30 Z" />
+    <!-- предно стъкло -->
+    <path android:fillColor="#FF22C3A6" android:pathData="M39,36 L69,36 L69,52 L39,52 Z" />
+    <!-- фарове -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M42,62 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M66,62 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <!-- колела / релси -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M40,72 L36,79 M68,72 L72,79" />
+    <path android:strokeColor="#FFF5B323" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M72,86 A14,14 0 0,0 86,72" />
+</vector>
