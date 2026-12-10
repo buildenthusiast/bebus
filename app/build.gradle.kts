@@ -64,6 +64,9 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.all { it.testLogging { showStandardStreams = true; events("failed") } }
+    }
     androidResources {
         // Файлът е вече компресиран (gzip).
         noCompress += "gz"

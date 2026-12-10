@@ -1,0 +1,46 @@
+package bg.be.bus.core
+
+import bg.be.bus.data.PackParser
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.time.LocalDate
+
+/**
+ * Проба върху истинското разписание (assets/bebus-data.json.gz), ако е свалено при компилацията.
+ * Печата няколко примерни търсения в лога на GitHub Actions.
+ */
+class RealDataTest {
+    private val file = File("src/main/assets/bebus-data.json.gz")
+
+    @Test fun mainRoutes() {
+        assumeTrue("няма истински данни", file.exists())
+        val tt = file.inputStream().use { PackParser.parseGzip(it) }
+        val router = Router(tt)
+        println("Разписание ${tt.validFrom}–${tt.validTo}: ${tt.stops.size} гари, ${tt.trips.size} курса, ${tt.routes.size} линии")
+        println("Линии: " + tt.routes.joinToString { "${it.shortName}/${it.longName}/${it.type}" })
+        println("Примерни гари: " + tt.stops.take(25).joinToString { it.name })
+        var date = LocalDate.now()
+        if (!tt.covers(date)) date = LocalDate.parse(tt.validFrom, Service.YMD)
+        val pairs = listOf("sofia" to "varna", "sofia" to "burgas", "plovdiv" to "karlovo", "sofia" to "vidin", "ruse" to "sofia", "sofia" to "kulata")
+        var found = 0
+        for ((a, b) in pairs) {
+            val from = tt.searchStops(a).firstOrNull()
+            val to = tt.searchStops(b).firstOrNull()
+            if (from == null || to == null) { println("$a → $b: няма гара ($from, $to)"); continue }
+            val t0 = System.nanoTime()
+            val js = router.search(from.id, to.id, date, 0)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            println("${from.name} → ${to.name} на $date: ${js.size} връзки за $ms ms")
+            js.take(6).forEach { j ->
+                println("   ${fmt(j.dep)}–${fmt(j.arr)} ${fmtDuration(j.duration)} " +
+                    j.legs.joinToString(" | ") { "${it.trip.number} ${tt.stops[it.trip.stops[it.from]].name}→${tt.stops[it.trip.stops[it.to]].name}" })
+            }
+            if (js.isNotEmpty()) found++
+        }
+        val sofia = tt.searchStops("sofia").first()
+        println("Табло ${sofia.name}: " + router.departures(sofia.id, date, 6 * 60, 8).joinToString { "${fmt(it.time)} ${it.trip.number} ${it.trip.headsign}" })
+        assertTrue("нито една връзка по основните направления", found >= 3)
+    }
+}
