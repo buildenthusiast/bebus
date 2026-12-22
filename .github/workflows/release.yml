@@ -30,6 +30,8 @@ jobs:
 
       - name: Timetable data (BDZ GTFS)
         env:
+          NAP_API_KEY: ${{ secrets.NAP_API_KEY }}
+          NAP_API_SECRET: ${{ secrets.NAP_API_SECRET }}
           BDZ_GTFS_URL: ${{ vars.BDZ_GTFS_URL }}
           BDZ_LICENSE: ${{ vars.BDZ_LICENSE }}
         run: tools/fetch_data.sh

@@ -65,6 +65,7 @@ class Pack:
         self.stops, self.stop_key = [], {}
         self.routes, self.services, self.trips = [], [], []
         self.agencies, self.sources = [], []
+        self.names = set()
         self.date_min, self.date_max = None, None
 
     def _dates(self, *ds):
@@ -76,6 +77,7 @@ class Pack:
 
     def add_feed(self, path: str, feed: str, url: str, license_: str):
         z = zipfile.ZipFile(path)
+        first = not self.sources
         agencies = read_csv(z, "agency.txt")
         agency_idx = {}
         for a in agencies or [{"agency_id": "", "agency_name": feed}]:
@@ -92,14 +94,25 @@ class Pack:
             while root.get("parent_station") and root["parent_station"] in raw and seen < 5:
                 root = raw[root["parent_station"]]
                 seen += 1
-            key = (feed, root["stop_id"])
+            try:
+                lat, lon = round(float(root.get("stop_lat") or 0), 5), round(float(root.get("stop_lon") or 0), 5)
+            except ValueError:
+                lat, lon = 0.0, 0.0
+            name = nice_name(root.get("stop_name") or root["stop_id"])
+            # Влаковете (първият фийд) пазят своите гари. Автобусните спирки от различни фийдове с едно
+            # и също име и място (до ~100 м) се сливат, за да има прекачване между линиите.
+            key = (feed, root["stop_id"]) if first else ("bus", name.lower(), round(lat, 3), round(lon, 3))
             if key not in self.stop_key:
+                shown = name
+                if not first and name.lower() in self.names:
+                    shown = f"{name} (автобус)"
+                    n = 2
+                    while shown.lower() in self.names:
+                        shown = f"{name} (автобус {n})"
+                        n += 1
+                self.names.add(shown.lower())
                 self.stop_key[key] = len(self.stops)
-                try:
-                    lat, lon = round(float(root.get("stop_lat") or 0), 5), round(float(root.get("stop_lon") or 0), 5)
-                except ValueError:
-                    lat, lon = 0.0, 0.0
-                self.stops.append([nice_name(root.get("stop_name") or root["stop_id"]), lat, lon])
+                self.stops.append([shown, lat, lon])
             stop_map[sid] = self.stop_key[key]
 
         route_map = {}
@@ -199,12 +212,28 @@ def main():
     ap.add_argument("--feed", action="append", default=[])
     ap.add_argument("--source", action="append", default=[])
     ap.add_argument("--license", action="append", default=[])
+    ap.add_argument("--feeds-tsv", help="файл с редове: zip<TAB>име<TAB>източник (от fetch_nap.py)")
     a = ap.parse_args()
     *feeds, out = a.inputs
+    if a.feeds_tsv:
+        for line in open(a.feeds_tsv, encoding="utf-8"):
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2:
+                feeds.append(parts[0])
+                a.feed.append(parts[1])
+                a.source.append(parts[2] if len(parts) > 2 else "")
+                a.license.append(a.license[0] if a.license else "")
     if not feeds:
         ap.error("няма входен фийд")
     p = Pack()
     for i, f in enumerate(feeds):
+        if i > 0:
+            try:
+                p.add_feed(f, (a.feed[i:i + 1] or [f"feed{i}"])[0], (a.source[i:i + 1] or [""])[0],
+                           (a.license[i:i + 1] or [""])[0])
+            except Exception as e:  # лош автобусен фийд не бива да спира влаковете
+                print(f"! пропускам {f}: {e}", file=sys.stderr)
+            continue
         p.add_feed(f, (a.feed[i:i + 1] or [f"feed{i}"])[0], (a.source[i:i + 1] or [""])[0],
                    (a.license[i:i + 1] or [""])[0])
     p.drop_unused_stops()

@@ -16,7 +16,13 @@ sipbg.gov.bg/bgnap) публикува техните GTFS разписания 
 
 Адресът на фийда се сменя с променливата `BDZ_GTFS_URL` (Settings → Secrets and variables → Actions → Variables).
 По подразбиране е `https://gtfs.livetransport.eu/gtfs/bdz.zip` (огледало на фийда на БДЖ от НТД, ползвано и от Transitous, CC-BY-4.0).
-Когато има API ключ за НТД, фийдът може да се тегли директно оттам (Consumption API: `/api/v1/subsets`, `/api/v1/download/file/{id}`).
+### Национална точка за достъп (НТД)
+
+Ако в секретите има `NAP_API_KEY` и `NAP_API_SECRET` (ключ и тайна от профила в портала sipbg.gov.bg/bgnap),
+`tools/fetch_nap.py` тегли всички активни GTFS набори през Consumption API
+(`/api/v1/datasets` → `/datasets/{id}/subsets` → `/download/{subset_id}`, заглавки `X-API-Key` и `X-API-Secret`):
+БДЖ плюс междуградските и междуселищните автобуси. Градският транспорт се пропуска; списъкът се настройва в
+`tools/nap_feeds.json`. Без ключ или при грешка се ползва огледалото на БДЖ.
 
 ## Компилация и издания
 
