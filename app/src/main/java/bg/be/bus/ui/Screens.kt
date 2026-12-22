@@ -268,7 +268,9 @@ fun SearchScreen(state: AppState, tt: Timetable) {
                 trainError?.let { Text(it, color = Warn, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
             }
             Spacer(Modifier.height(16.dp))
-            Text("Разписание: ${tt.sources.joinToString { it.agency.ifBlank { it.feed } }}, до ${ymd(tt.validTo)}. Неофициално приложение.",
+            val ops = tt.sources.map { it.agency.ifBlank { it.feed } }.distinct()
+            val opsText = ops.take(2).joinToString() + if (ops.size > 2) " и още ${ops.size - 2} превозвача" else ""
+            Text("Разписание: $opsText, до ${ymd(tt.validTo)}. Неофициално приложение.",
                 color = Muted, fontSize = 12.sp)
             state.message?.let { Text(it, color = Accent, fontSize = 12.sp) }
         }
@@ -487,9 +489,10 @@ fun AboutScreen(state: AppState, tt: Timetable, onUpdate: () -> Unit) {
                 BeCard {
                     Text("Източници на данни", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    tt.sources.forEach { src ->
-                        Text("${src.agency.ifBlank { src.feed }}: GTFS разписание" + if (src.license.isNotBlank()) ", лиценз ${src.license}" else "",
-                            color = Muted, fontSize = 14.sp)
+                    tt.sources.groupBy { it.agency.ifBlank { it.feed } }.forEach { (agency, list) ->
+                        val lic = list.map { it.license }.filter { it.isNotBlank() }.distinct().joinToString()
+                        Text("$agency: GTFS" + (if (list.size > 1) " (${list.size} набора)" else "") +
+                            (if (lic.isNotBlank()) ", лиценз $lic" else ""), color = Muted, fontSize = 14.sp)
                     }
                     Text("Данните идват от Националната точка за достъп до транспортни данни (sipbg.gov.bg).", color = Muted, fontSize = 14.sp)
                 }

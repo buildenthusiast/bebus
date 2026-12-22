@@ -45,9 +45,26 @@ FILES = {
 }
 
 
-def make_zip(path):
+def bus_feed(line, stops, times, start="20261201"):
+    """Автобусен фийд с една линия: stops = [(id, име, lat, lon)], times = ["HH:MM", ...]."""
+    return {
+        "agency.txt": f"agency_id,agency_name,agency_url,agency_timezone\nA,Автобуси {line},https://x,Europe/Sofia\n",
+        "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\n" + "".join(f"{i},{n},{la},{lo}\n" for i, n, la, lo in stops),
+        "routes.txt": f"route_id,agency_id,route_short_name,route_long_name,route_type\nL,A,{line},,3\n",
+        "calendar.txt": f"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,{start},20270131\n",
+        "trips.txt": f"route_id,service_id,trip_id,trip_headsign\nL,S,B{line},{stops[-1][1]}\n",
+        "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+            + "".join(f"B{line},{t}:00,{t}:00,{stops[i][0]},{i + 1}\n" for i, t in enumerate(times)),
+    }
+
+
+BUS1 = bus_feed("040203", [("1", "Пловдив", 42.1400, 24.7500), ("2", "Карлово", 42.6430, 24.8070)], ["10:00", "11:15"])
+BUS2 = bus_feed("010003", [("K", "Карлово", 42.6431, 24.8071), ("C", "Калофер", 42.6110, 24.9750)], ["11:30", "12:00"])
+
+
+def make_zip(path, files=FILES):
     with zipfile.ZipFile(path, "w") as z:
-        for n, c in FILES.items():
+        for n, c in files.items():
             z.writestr(n, c)
 
 
@@ -72,7 +89,22 @@ def main():
     assert d["from"] == "20261201" and d["to"] == "20270131"
     wd = d["services"][t2612[0]]
     assert wd[2] == "1111100" and wd[3] == ["20261226"] and wd[4] == ["20261225"]
-    print("OK", out)
+
+    # Влак + два автобусни фийда: спирката „Карлово“ на двете линии се слива, а името не се бие с гарата.
+    b1, b2 = os.path.join(out_dir, "bus1.zip"), os.path.join(out_dir, "bus2.zip")
+    make_zip(b1, BUS1)
+    make_zip(b2, BUS2)
+    tsv = os.path.join(out_dir, "feeds.tsv")
+    with open(tsv, "w", encoding="utf-8") as f:
+        f.write(f"{feed}\tbdz\tтест\n{b1}\tbus1\tтест\n{b2}\tbus2\tтест\n")
+    out2 = os.path.join(out_dir, "sample-multi-pack.json.gz")
+    subprocess.run([sys.executable, os.path.join(here, "gtfs2pack.py"), out2, "--feeds-tsv", tsv], check=True)
+    d2 = json.loads(gzip.open(out2).read())
+    names2 = [s[0] for s in d2["stops"]]
+    assert names2.count("Карлово (автобус)") == 1 and "Калофер" in names2, names2
+    assert "Пловдив (автобус)" in names2 and names2.count("Пловдив") == 1, names2
+    assert len(d2["sources"]) == 3 and len(d2["trips"]) == 6
+    print("OK", out, out2)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 name: Timetable data
 
-# Всеки ден сваля GTFS на БДЖ и обновява изданието „data“. Приложението оттам взима новото разписание,
+# Всеки ден сваля GTFS на БДЖ (и автобусите от НТД, ако има ключ) и обновява изданието „data“. Приложението оттам взима новото разписание,
 # без да трябва нова версия в Google Play.
 on:
   schedule:
@@ -21,14 +21,13 @@ jobs:
 
       - name: Build data pack
         env:
+          NAP_API_KEY: ${{ secrets.NAP_API_KEY }}
+          NAP_API_SECRET: ${{ secrets.NAP_API_SECRET }}
           BDZ_GTFS_URL: ${{ vars.BDZ_GTFS_URL }}
           BDZ_LICENSE: ${{ vars.BDZ_LICENSE }}
           OUT: data-build/bebus-data.json.gz
-        run: |
-          URL="${BDZ_GTFS_URL:-https://gtfs.livetransport.eu/gtfs/bdz.zip}"
-          mkdir -p data-build
-          curl -fsSL --retry 3 --max-time 120 -o data-build/bdz.zip "$URL"
-          python3 tools/gtfs2pack.py data-build/bdz.zip "$OUT" --feed bdz --source "$URL" --license "${BDZ_LICENSE:-CC-BY-4.0}"
+          NO_FALLBACK: "1"
+        run: tools/fetch_data.sh
 
       - name: Publish if changed
         env:
