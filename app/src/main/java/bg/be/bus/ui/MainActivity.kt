@@ -25,6 +25,8 @@ import bg.be.bus.core.Journey
 import bg.be.bus.core.Router
 import bg.be.bus.core.Running
 import bg.be.bus.core.Stop
+import bg.be.bus.core.Place
+import bg.be.bus.core.mergeTimetables
 import bg.be.bus.core.Timetable
 import bg.be.bus.data.Prefs
 import bg.be.bus.data.Repo
@@ -35,7 +37,7 @@ import java.time.LocalDate
 
 sealed interface Screen {
     data object Search : Screen
-    data class Results(val from: Stop, val to: Stop, val date: LocalDate, val time: Int) : Screen
+    data class Results(val from: Place, val to: Place, val date: LocalDate, val time: Int) : Screen
     data class Details(val journey: Journey, val date: LocalDate) : Screen
     data class Board(val stop: Stop, val date: LocalDate, val time: Int) : Screen
     data class TripView(val run: Running, val date: LocalDate, val from: Int = -1, val to: Int = -1, val tt: Timetable? = null) : Screen
@@ -52,8 +54,8 @@ class AppState(val prefs: Prefs) {
     var message by mutableStateOf<String?>(null)
     val stack = mutableStateListOf<Screen>(Screen.Search)
 
-    var from by mutableStateOf<Stop?>(null)
-    var to by mutableStateOf<Stop?>(null)
+    var from by mutableStateOf<Place?>(null)
+    var to by mutableStateOf<Place?>(null)
     var date by mutableStateOf<LocalDate>(LocalDate.now())
     /** null = „сега“. */
     var time by mutableStateOf<Int?>(null)
@@ -62,12 +64,27 @@ class AppState(val prefs: Prefs) {
     var cities by mutableStateOf<List<Timetable>>(emptyList())
     var citiesLoading by mutableStateOf(false)
 
+    /** Основното разписание (влакове и междуградски автобуси); [tt] е мрежата заедно с градския транспорт. */
+    var main by mutableStateOf<Timetable?>(null)
+
     fun set(t: Timetable?) {
+        main = t
+        rebuild()
+    }
+
+    fun rebuild() {
+        val m = main
+        val t = m?.let { mergeTimetables(it, cities) }
         tt = t
         router = t?.let { Router(it) }
-        // Пазим избора по име, за да оцелее при ново разписание.
-        from = from?.let { f -> t?.stops?.firstOrNull { it.name == f.name } }
-        to = to?.let { s -> t?.stops?.firstOrNull { it.name == s.name } }
+        // Пазим избора по име, за да оцелее при ново разписание (адресите остават както са).
+        fun keep(p: Place?): Place? = when {
+            p == null -> null
+            p.stop < 0 -> p
+            else -> t?.stops?.firstOrNull { it.name == p.name }?.let { Place.of(it) }
+        }
+        from = keep(from)
+        to = keep(to)
     }
 
     fun go(s: Screen) { stack.add(s) }
@@ -108,6 +125,16 @@ fun App() {
         state.set(t)
         state.loading = false
         refresh(force = t == null)
+        // Градският транспорт (метро, трамваи, тролейбуси, автобуси) за търсенето и картата.
+        if (t != null && state.prefs.showCity() && !state.citiesLoading) {
+            state.citiesLoading = true
+            val cities = withContext(Dispatchers.IO) { runCatching { Repo.loadCities(ctx) }.getOrDefault(emptyList()) }
+            state.citiesLoading = false
+            if (cities.isNotEmpty()) {
+                state.cities = cities
+                withContext(Dispatchers.Default) { state.rebuild() }
+            }
+        }
     }
 
     BackHandler(enabled = state.stack.size > 1) { state.back() }
@@ -125,8 +152,8 @@ fun App() {
                     is Screen.Details -> DetailsScreen(state, tt, s)
                     is Screen.Board -> BoardScreen(state, tt, router, s)
                     is Screen.TripView -> TripScreen(state, s.tt ?: tt, s)
-                    Screen.About -> AboutScreen(state, tt) { refresh(true) }
-                    Screen.Map -> MapScreen(state, tt)
+                    Screen.About -> AboutScreen(state, state.main ?: tt) { refresh(true) }
+                    Screen.Map -> MapScreen(state, state.main ?: tt)
                 }
             }
         }

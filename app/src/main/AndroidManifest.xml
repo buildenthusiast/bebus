@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- За разписанието и плочките на картата (OpenStreetMap). Няма местоположение, реклами или анализи. -->
+    <!-- За разписанието, плочките на картата (OpenStreetMap) и търсенето на адреси. Без реклами и анализи. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- По избор: само когато натиснеш „Моето местоположение“. Не се пази и не се изпраща. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application

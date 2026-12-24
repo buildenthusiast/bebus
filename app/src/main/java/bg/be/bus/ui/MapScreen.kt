@@ -158,6 +158,7 @@ fun MapScreen(state: AppState, tt: Timetable) {
             val loaded = withContext(Dispatchers.IO) { Repo.loadCities(ctx) }
             state.cities = loaded
             state.citiesLoading = false
+            withContext(Dispatchers.Default) { state.rebuild() }
             tick++
         }
     }
