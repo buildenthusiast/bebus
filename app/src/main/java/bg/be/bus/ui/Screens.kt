@@ -242,6 +242,11 @@ fun SearchScreen(state: AppState, tt: Timetable) {
 
         item {
             SectionTitle("Още")
+            BeCard(onClick = { state.go(Screen.Map) }) {
+                Text("Карта на живо", fontWeight = FontWeight.SemiBold)
+                Text("Всички влакове и автобуси в движение сега", color = Muted, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(10.dp))
             BeCard(onClick = { picking = "board" }) {
                 Text("Табло на гара", fontWeight = FontWeight.SemiBold)
                 Text("Кои влакове заминават от гарата", color = Muted, fontSize = 13.sp)
@@ -495,6 +500,7 @@ fun AboutScreen(state: AppState, tt: Timetable, onUpdate: () -> Unit) {
                             (if (lic.isNotBlank()) ", лиценз $lic" else ""), color = Muted, fontSize = 14.sp)
                     }
                     Text("Данните идват от Националната точка за достъп до транспортни данни (sipbg.gov.bg).", color = Muted, fontSize = 14.sp)
+                    Text("Карта: © сътрудниците на OpenStreetMap (ODbL).", color = Muted, fontSize = 14.sp)
                 }
             }
             item {
@@ -510,7 +516,7 @@ fun AboutScreen(state: AppState, tt: Timetable, onUpdate: () -> Unit) {
                 BeCard {
                     Text("Поверителност", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Без реклами, без акаунт и без проследяване. Търсенията остават само на телефона. Приложението сваля само файла с разписанието от GitHub.",
+                    Text("Без реклами, без акаунт и без проследяване. Търсенията остават само на телефона. Приложението сваля разписанието от GitHub и плочките на картата от OpenStreetMap.",
                         color = Muted, fontSize = 14.sp)
                     TextButton(onClick = { open("https://buildenthusiast.github.io/bebus/") }) { Text("Политика за поверителност") }
                 }

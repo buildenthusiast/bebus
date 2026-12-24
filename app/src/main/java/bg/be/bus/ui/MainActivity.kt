@@ -40,6 +40,7 @@ sealed interface Screen {
     data class Board(val stop: Stop, val date: LocalDate, val time: Int) : Screen
     data class TripView(val run: Running, val date: LocalDate, val from: Int = -1, val to: Int = -1) : Screen
     data object About : Screen
+    data object Map : Screen
 }
 
 /** Общо състояние на приложението: разписание, търсачка и избраните стойности на началния екран. */
@@ -121,6 +122,7 @@ fun App() {
                     is Screen.Board -> BoardScreen(state, tt, router, s)
                     is Screen.TripView -> TripScreen(state, tt, s)
                     Screen.About -> AboutScreen(state, tt) { refresh(true) }
+                    Screen.Map -> MapScreen(state, tt)
                 }
             }
         }
