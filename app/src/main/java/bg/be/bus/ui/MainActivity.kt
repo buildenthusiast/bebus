@@ -137,6 +137,17 @@ fun App() {
         }
     }
 
+    // При връщане в приложението: пак проверка за ново разписание (най-много веднъж на 12 часа),
+    // за да мине, ако при пускането е нямало интернет.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !state.loading) refresh(force = false)
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+
     BackHandler(enabled = state.stack.size > 1) { state.back() }
 
     Surface(Modifier.fillMaxSize()) {
