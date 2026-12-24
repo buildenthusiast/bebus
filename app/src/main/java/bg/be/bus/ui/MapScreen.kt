@@ -59,6 +59,8 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
+import bg.be.bus.core.Stop
+import bg.be.bus.core.Place
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -77,6 +79,24 @@ private fun dot(ctx: Context, color: Int, big: Boolean): BitmapDrawable {
     c.drawCircle(size / 2f, size / 2f, r, p)
     return BitmapDrawable(ctx.resources, bmp)
 }
+
+/** Спирка: малко кръгче с празна среда (гарите са по-големи и в цвета на влаковете). */
+private fun ring(ctx: Context, color: Int, big: Boolean): BitmapDrawable {
+    val d = ctx.resources.displayMetrics.density
+    val r = (if (big) 6f else 4.5f) * d
+    val size = (r * 2 + 4 * d).toInt()
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = color
+    c.drawCircle(size / 2f, size / 2f, r, p)
+    p.color = 0xFF0E0F12.toInt()
+    c.drawCircle(size / 2f, size / 2f, r - 2f * d, p)
+    return BitmapDrawable(ctx.resources, bmp)
+}
+
+/** От това приближение нагоре картата показва и спирките. */
+private const val STOPS_ZOOM = 14.5
 
 /** Тъмна карта в BE стил: обърнати цветове, приглушени. */
 private val darkTiles = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
@@ -110,6 +130,8 @@ fun MapScreen(state: AppState, tt: Timetable) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<MapVehicle?>(null) }
+    var selectedStop by remember { mutableStateOf<Stop?>(null) }
+    var stopsShown by remember { mutableStateOf(false) }
     var showTrains by remember { mutableStateOf(true) }
     var showBuses by remember { mutableStateOf(true) }
     var showCity by remember { mutableStateOf(state.prefs.showCity()) }
@@ -139,6 +161,18 @@ fun MapScreen(state: AppState, tt: Timetable) {
     val trainIcon = remember { dot(ctx, Accent.toArgb(), false) }
     val busIcon = remember { dot(ctx, BusColor.toArgb(), false) }
     val selIcon = remember { dot(ctx, Brand.toArgb(), true) }
+    val stopIcon = remember { ring(ctx, 0xFFB8BCC6.toInt(), false) }
+    val stationIcon = remember { ring(ctx, Accent.toArgb(), true) }
+    val stopMarkers = remember { ArrayList<Marker>() }
+    // Цялата мрежа (влакове, междуградски и градски), за спирките и таблото им.
+    val net = state.tt ?: tt
+    // Гарите: спирки, през които минава поне един влак (не автобус, трамвай или метро).
+    val stations = remember(net) {
+        val r = net.routes
+        val set = HashSet<Int>()
+        for (t in net.trips) if (!r[t.route].isBus && (r[t.route].type == 2 || r[t.route].type in 100..117)) t.stops.forEach { set.add(it) }
+        set
+    }
     fun line(c: Color) = Polyline(map).apply { outlinePaint.color = c.toArgb(); outlinePaint.strokeWidth = 8f; outlinePaint.strokeCap = Paint.Cap.ROUND }
     val doneLine = remember { line(Traveled) }
     val aheadLine = remember { line(Ahead) }
@@ -205,6 +239,26 @@ fun MapScreen(state: AppState, tt: Timetable) {
             map.overlays.add(doneLine)
             map.overlays.add(aheadLine)
         }
+        // Спирките и гарите: само при приближаване и само видимите, под превозните средства.
+        map.overlays.removeAll(stopMarkers.toSet())
+        stopMarkers.clear()
+        val zoomedIn = map.zoomLevelDouble >= STOPS_ZOOM
+        stopsShown = zoomedIn
+        if (zoomedIn) {
+            val inBox = withContext(Dispatchers.Default) {
+                net.stops.filter { it.lat != 0.0 && box.contains(it.lat, it.lon) }.take(600)
+            }
+            for (st in inBox) {
+                stopMarkers += Marker(map).apply {
+                    position = GeoPoint(st.lat, st.lon)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = if (st.id in stations) stationIcon else stopIcon
+                    setInfoWindow(null)
+                    setOnMarkerClickListener { _, _ -> selected = null; selectedStop = st; true }
+                }
+            }
+            map.overlays.addAll(stopMarkers.sortedBy { it.icon === stationIcon })
+        }
         map.overlays.addAll(markers.sortedBy { it.icon === selIcon })
         map.invalidate()
     }
@@ -222,7 +276,35 @@ fun MapScreen(state: AppState, tt: Timetable) {
                     label = { Text(if (state.citiesLoading) "Градски…" else "Градски") })
             }
         }
+        if (!stopsShown && selected == null && selectedStop == null) {
+            Text("Приближи, за да видиш спирките и гарите", color = Muted, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+                    .background(Color(0xE60E0F12), androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 8.dp))
+        }
         selected?.let { mv -> VehicleCard(state, mv.tt, mv.v, mv.city, Modifier.align(Alignment.BottomCenter)) { selected = null } }
+        selectedStop?.let { st -> StopCard(state, st, st.id in stations, Modifier.align(Alignment.BottomCenter)) { selectedStop = null } }
+    }
+}
+
+@Composable
+private fun StopCard(state: AppState, st: Stop, station: Boolean, modifier: Modifier, onClose: () -> Unit) {
+    BeCard(modifier.padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(st.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (station) "Гара" else "Спирка", color = Muted, fontSize = 13.sp)
+            }
+            androidx.compose.material3.TextButton(onClick = onClose) { Text("✕", color = Muted) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { state.go(Screen.Board(st, LocalDate.now(), LocalTime.now().let { it.hour * 60 + it.minute })) }) {
+                Text("Заминаващи")
+            }
+            OutlinedButton(onClick = { state.from = Place.of(st); state.back() }) { Text("Оттук") }
+            OutlinedButton(onClick = { state.to = Place.of(st); state.back() }) { Text("Дотук") }
+        }
     }
 }
 
