@@ -3,6 +3,8 @@ package bg.be.bus.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +49,6 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.TilesOverlay
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
@@ -67,6 +68,14 @@ private fun dot(ctx: Context, color: Int, big: Boolean): BitmapDrawable {
     c.drawCircle(size / 2f, size / 2f, r, p)
     return BitmapDrawable(ctx.resources, bmp)
 }
+
+/** Тъмна карта в BE стил: обърнати цветове, приглушени. */
+private val darkTiles = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+    -0.8f, 0f, 0f, 0f, 220f,
+    0f, -0.8f, 0f, 0f, 222f,
+    0f, 0f, -0.8f, 0f, 228f,
+    0f, 0f, 0f, 1f, 0f,
+)).apply { postConcat(ColorMatrix().apply { setSaturation(0.3f) }) })
 
 private fun nowMinute(): Double = LocalTime.now().let { it.hour * 60 + it.minute + it.second / 60.0 }
 
@@ -93,7 +102,7 @@ fun MapScreen(state: AppState, tt: Timetable) {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERTED_COLORS)
+            overlayManager.tilesOverlay.setColorFilter(darkTiles)
             minZoomLevel = 6.0
             controller.setZoom(7.4)
             controller.setCenter(GeoPoint(42.75, 25.3))
