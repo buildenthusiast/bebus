@@ -76,14 +76,6 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           files: out/*
 
-      - name: Unsigned bundle for manual signing
-        if: env.HAS_KEY != 'true' && startsWith(github.ref, 'refs/heads/claude/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view unsigned-ci >/dev/null 2>&1 || gh release create unsigned-ci --prerelease --title "CI bundle (unsigned)" --notes "Временно, за ръчно подписване." --latest=false
-          gh release upload unsigned-ci out/bebus-play-1.0.${{ github.run_number }}.aab out/bebus-mapping-1.0.${{ github.run_number }}.txt --clobber
-
       - name: No signing key
         if: env.HAS_KEY != 'true'
         run: echo "::warning::Няма секрет KEYSTORE_BASE64, затова не е направено издание."
