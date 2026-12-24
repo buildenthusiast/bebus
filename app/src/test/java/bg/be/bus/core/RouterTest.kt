@@ -62,3 +62,25 @@ class RouterTest {
         assertEquals(1, tt.findTrips("8611").size)
     }
 }
+
+class PositionsTest {
+    private val tt = javaClass.getResourceAsStream("/sample-pack.json.gz")!!.use { PackParser.parseGzip(it) }
+    private val monday = LocalDate.of(2026, 12, 14)
+
+    @Test fun halfwayBetweenStations() {
+        // 8611: София 06:35 → Пловдив 08:50; в 07:42:30 е по средата.
+        val v = Positions.at(tt, monday, 7 * 60 + 42.5).single { it.trip.number == "8611" }
+        val sof = tt.stops.first { it.name == "София" }
+        val pld = tt.stops.first { it.name == "Пловдив" }
+        assertEquals((sof.lat + pld.lat) / 2, v.lat, 1e-6)
+        assertEquals(false, v.atStop)
+        assertEquals(tt.stops[v.trip.stops[v.next]].name, "Пловдив")
+    }
+
+    @Test fun dwellingAndOvernight() {
+        assertTrue(Positions.at(tt, monday, 8 * 60 + 55.0).single { it.trip.number == "8611" }.atStop)
+        // Нощният 1621 (тръгнал в понеделник) е в движение във вторник в 01:00.
+        assertTrue(Positions.at(tt, monday.plusDays(1), 60.0).any { it.trip.number == "1621" })
+        assertTrue(Positions.at(tt, monday, 5 * 60.0).isEmpty())
+    }
+}
