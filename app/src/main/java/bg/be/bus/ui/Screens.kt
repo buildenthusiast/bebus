@@ -325,7 +325,7 @@ fun SearchScreen(state: AppState, tt: Timetable) {
 private fun StationField(label: String, value: String?, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
         Text(label, color = Muted, fontSize = 12.sp)
-        Text(value ?: "Избери гара", fontSize = 18.sp, color = if (value == null) Muted else Text0, fontWeight = FontWeight.Medium)
+        Text(value ?: "Гара, спирка или адрес", fontSize = 18.sp, color = if (value == null) Muted else Text0, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -578,9 +578,10 @@ fun AboutScreen(state: AppState, tt: Timetable, onUpdate: () -> Unit) {
                 BeCard {
                     Text("Разписание", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Валидно: ${ymd(tt.validFrom)} – ${ymd(tt.validTo)}", color = Muted)
+                    // Периодът на целия пакет идва от най-дългия набор и подвежда, затова показваме само обновяването.
+                    Text("Обновява се автоматично всеки ден", color = Muted)
                     Text("Обновено: ${tt.generated.take(10)}", color = Muted)
-                    Text("${tt.stops.size} гари, ${tt.trips.size} курса", color = Muted)
+                    Text("${tt.stops.size} гари и спирки, ${tt.trips.size} курса", color = Muted)
                     Spacer(Modifier.height(10.dp))
                     if (state.updating) CircularProgressIndicator(Modifier.size(24.dp))
                     else OutlinedButton(onClick = onUpdate) { Text("Провери за ново разписание") }
