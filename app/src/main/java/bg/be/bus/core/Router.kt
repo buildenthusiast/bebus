@@ -9,11 +9,19 @@ class Leg(val run: Running, val from: Int, val to: Int) {
     val arr get() = run.arr(to)
 }
 
-class Journey(val legs: List<Leg>) {
-    val dep get() = legs.first().dep
-    val arr get() = legs.last().arr
+/** Ходене пеша (до спирка, между спирки или от спирка до адреса). */
+class Walk(val fromName: String, val toName: String, val minutes: Int, val dep: Int) {
+    val arr get() = dep + minutes
+}
+
+class Journey(val parts: List<Any>) {
+    val legs: List<Leg> = parts.filterIsInstance<Leg>()
+    val walks: List<Walk> = parts.filterIsInstance<Walk>()
+    val dep: Int get() = when (val p = parts.first()) { is Leg -> p.dep; is Walk -> p.dep; else -> 0 }
+    val arr: Int get() = when (val p = parts.last()) { is Leg -> p.arr; is Walk -> p.arr; else -> 0 }
     val duration get() = arr - dep
     val transfers get() = legs.size - 1
+    val walkMinutes get() = walks.sumOf { it.minutes }
 }
 
 class Departure(val run: Running, val index: Int) {
@@ -22,16 +30,40 @@ class Departure(val run: Running, val index: Int) {
 }
 
 /**
- * Търсене на връзки с Connection Scan Algorithm: всички отсечки „гара→следваща гара“ за деня,
- * сортирани по час на тръгване, се обхождат веднъж. Бързо е за мрежа с размера на БДЖ
- * (и за автобусите от НТД), напълно офлайн.
+ * Търсене на връзки с Connection Scan Algorithm: всички отсечки „спирка→следваща спирка“ за деня,
+ * сортирани по час на тръгване, се обхождат веднъж. Брои качванията (до [maxLegs]), така че при
+ * еднакво пристигане печели връзката с по-малко прекачвания. Ходенето пеша е до/от началото и края
+ * (до [accessMeters]) и между близки спирки (до [transferMeters]), например гара → автогара или
+ * метро → трамвай. Всичко е офлайн, на телефона.
  */
-class Router(private val tt: Timetable, private val minChange: Int = 5) {
+class Router(
+    private val tt: Timetable,
+    private val minChange: Int = 5,
+    private val maxLegs: Int = 5,
+    private val accessMeters: Double = 1000.0,
+    private val transferMeters: Double = 400.0,
+) {
     private class Conn(val run: Int, val fromStop: Int, val toStop: Int, val fromIdx: Int, val dep: Int, val arr: Int)
+    private class Day(val runs: List<Running>, val conns: Array<Conn>)
 
-    private class Day(val runs: List<Running>, val conns: List<Conn>)
+    private sealed interface Hit
+    private class RideHit(val conn: Conn, val board: Conn) : Hit
+    private class WalkHit(val fromStop: Int, val minutes: Int, val dep: Int) : Hit
+    private class AccessHit(val minutes: Int) : Hit
 
     private var cached: Pair<LocalDate, Day>? = null
+    val index by lazy { StopIndex(tt.stops) }
+
+    /** Пешеходни връзки между близки спирки: за всяка спирка двойки (съседна спирка, минути). */
+    private val footpaths: Array<IntArray> by lazy {
+        Array(tt.stops.size) { i ->
+            val s = tt.stops[i]
+            if (s.lat == 0.0) IntArray(0) else {
+                val list = index.near(s.lat, s.lon, transferMeters, 20).filter { it.first != i }
+                IntArray(list.size * 2) { k -> if (k % 2 == 0) list[k / 2].first else Geo.walkMinutes(list[k / 2].second) }
+            }
+        }
+    }
 
     private fun day(date: LocalDate): Day {
         cached?.let { if (it.first == date) return it.second }
@@ -43,27 +75,57 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
                 conns += Conn(ri, t.stops[i], t.stops[i + 1], i, r.dep(i), r.arr(i + 1))
             }
         }
-        conns.sortWith(compareBy<Conn>({ it.dep }, { it.arr }))
-        return Day(runs, conns).also { cached = date to it }
+        val arr = conns.toTypedArray()
+        arr.sortWith(compareBy<Conn>({ it.dep }, { it.arr }))
+        return Day(runs, arr).also { cached = date to it }
     }
 
-    private class Hit(val conn: Conn, val board: Conn)
+    /** Спирките, от които може да се тръгне (или на които да се слезе), с минутите пеша. */
+    private fun access(p: Place): Map<Int, Int> {
+        val out = HashMap<Int, Int>()
+        if (p.stop >= 0) out[p.stop] = 0
+        if (p.lat == 0.0) return out
+        val radius = if (p.stop >= 0) transferMeters else accessMeters
+        for ((s, m) in index.near(p.lat, p.lon, radius, 40)) out.putIfAbsent(s, Geo.walkMinutes(m))
+        return out
+    }
 
-    /**
-     * Най-ранно пристигане в [to] при тръгване от [from] не по-рано от [start] (минути).
-     * Брои и влаковете (до [maxLegs]): при еднакво пристигане печели връзката с по-малко прекачвания.
-     */
-    fun earliest(from: Int, to: Int, date: LocalDate, start: Int, maxLegs: Int = 4): Journey? {
-        if (from == to) return null
+    fun earliest(from: Int, to: Int, date: LocalDate, start: Int): Journey? =
+        earliest(Place.of(tt.stops[from]), Place.of(tt.stops[to]), date, start)
+
+    /** Най-ранно пристигане в [to] при тръгване от [from] не по-рано от [start] (минути). */
+    fun earliest(from: Place, to: Place, date: LocalDate, start: Int): Journey? {
+        if (from.stop >= 0 && from.stop == to.stop) return null
         val d = day(date)
         val inf = Int.MAX_VALUE
         val n = tt.stops.size
-        // arrival[k][s]: най-ранно пристигане в s с най-много k влака.
         val arrival = Array(maxLegs + 1) { IntArray(n) { inf } }
         val hits = Array(maxLegs + 1) { arrayOfNulls<Hit>(n) }
-        for (k in 0..maxLegs) arrival[k][from] = start
+        val acc = access(from)
+        val egr = access(to)
+        if (acc.isEmpty() || egr.isEmpty()) return null
+        for ((s, w) in acc) {
+            val h = AccessHit(w)
+            for (k in 0..maxLegs) { arrival[k][s] = start + w; hits[k][s] = h }
+        }
         val boardLegs = IntArray(d.runs.size) { inf }
         val boardConn = arrayOfNulls<Conn>(d.runs.size)
+        var best = inf
+
+        fun ready(k: Int, s: Int): Int {
+            val a = arrival[k][s]
+            if (a == inf) return inf
+            return if (hits[k][s] is RideHit) a + minChange else a
+        }
+
+        fun reach(k0: Int, s: Int, time: Int, hit: Hit): Boolean {
+            var improved = false
+            for (k in k0..maxLegs) {
+                if (time < arrival[k][s]) { arrival[k][s] = time; hits[k][s] = hit; improved = true } else break
+            }
+            if (improved) egr[s]?.let { w -> if (time + w < best) best = time + w }
+            return improved
+        }
 
         var lo = 0
         var hi = d.conns.size
@@ -73,53 +135,75 @@ class Router(private val tt: Timetable, private val minChange: Int = 5) {
         }
         for (i in lo until d.conns.size) {
             val c = d.conns[i]
-            val best = arrival[maxLegs][to]
-            if (best != inf && c.dep > best) break
-            // Може ли да се качим тук с по-малко влака, отколкото досега?
+            if (c.dep >= best) break
             val cur = boardLegs[c.run]
             for (k in 1 until minOf(cur, maxLegs + 1)) {
-                val a = arrival[k - 1][c.fromStop]
-                if (a == inf) continue
-                val ready = if (c.fromStop == from) start else a + minChange
-                if (ready <= c.dep) {
+                if (ready(k - 1, c.fromStop) <= c.dep) {
                     boardLegs[c.run] = k
                     boardConn[c.run] = c
                     break
                 }
             }
             val k0 = boardLegs[c.run]
-            if (k0 == inf || c.toStop == from) continue
-            val hit = Hit(c, boardConn[c.run]!!)
-            for (k in k0..maxLegs) {
-                if (c.arr < arrival[k][c.toStop]) {
-                    arrival[k][c.toStop] = c.arr
-                    hits[k][c.toStop] = hit
-                } else break
+            if (k0 == inf) continue
+            if (reach(k0, c.toStop, c.arr, RideHit(c, boardConn[c.run]!!))) {
+                val fp = footpaths[c.toStop]
+                var j = 0
+                while (j < fp.size) {
+                    reach(k0, fp[j], c.arr + fp[j + 1], WalkHit(c.toStop, fp[j + 1], c.arr))
+                    j += 2
+                }
             }
         }
-        val best = arrival[maxLegs][to]
         if (best == inf) return null
-        var k = (1..maxLegs).first { arrival[it][to] == best }
 
-        val legs = ArrayList<Leg>()
-        var s = to
-        while (s != from && k > 0) {
-            val h = hits[k][s] ?: return null
-            legs += Leg(d.runs[h.conn.run], h.board.fromIdx, h.conn.fromIdx + 1)
-            s = h.board.fromStop
-            k--
+        // Най-малко качвания при най-ранното пристигане.
+        var bk = -1
+        var bs = -1
+        loop@ for (k in 1..maxLegs) for ((s, w) in egr) {
+            if (arrival[k][s] != inf && arrival[k][s] + w == best) { bk = k; bs = s; break@loop }
         }
-        if (s != from) return null
-        legs.reverse()
-        return Journey(legs)
+        if (bk < 0) return null
+
+        val parts = ArrayList<Any>()
+        val endWalk = egr[bs]!!
+        if (endWalk > 0 || to.stop < 0) parts += Walk(tt.stops[bs].name, to.name, endWalk, arrival[bk][bs])
+        var s = bs
+        var k = bk
+        var guard = 0
+        while (guard++ < 40) {
+            when (val h = hits[k][s]) {
+                is RideHit -> {
+                    parts += Leg(d.runs[h.conn.run], h.board.fromIdx, h.conn.fromIdx + 1)
+                    s = h.board.fromStop
+                    k -= 1
+                }
+                is WalkHit -> {
+                    parts += Walk(tt.stops[h.fromStop].name, tt.stops[s].name, h.minutes, h.dep)
+                    s = h.fromStop
+                }
+                is AccessHit -> {
+                    if (h.minutes > 0 || from.stop < 0) {
+                        val firstDep = (parts.lastOrNull() as? Leg)?.dep ?: (start + h.minutes)
+                        parts += Walk(from.name, tt.stops[s].name, h.minutes, firstDep - h.minutes)
+                    }
+                    parts.reverse()
+                    return if (parts.any { it is Leg }) Journey(parts) else null
+                }
+                null -> return null
+            }
+        }
+        return null
     }
+
+    fun search(from: Int, to: Int, date: LocalDate, start: Int, max: Int = 10): List<Journey> =
+        search(Place.of(tt.stops[from]), Place.of(tt.stops[to]), date, start, max)
 
     /**
      * Няколко връзки за деня от [start] нататък. За всяко време на пристигане се взима
-     * възможно най-късното тръгване (без излишно чакане на гарата). Явно безсмислени
-     * обиколки (много по-дълги от най-бързата връзка) се махат.
+     * възможно най-късното тръгване (без излишно чакане). Явно безсмислени обиколки се махат.
      */
-    fun search(from: Int, to: Int, date: LocalDate, start: Int, max: Int = 10): List<Journey> {
+    fun search(from: Place, to: Place, date: LocalDate, start: Int, max: Int = 10): List<Journey> {
         val out = ArrayList<Journey>()
         var t = start
         while (out.size < max) {

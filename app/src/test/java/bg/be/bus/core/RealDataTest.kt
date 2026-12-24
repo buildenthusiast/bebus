@@ -64,4 +64,30 @@ class CityPackTest {
         println("София: ${tt.stops.size} спирки, ${tt.trips.size} курса, четене $ms ms, ~$mb MB; в 08:00 в движение ${vs.size} (за $pms ms)")
         assertTrue(vs.isNotEmpty())
     }
+
+    @Test fun doorToDoorSofiaToPlovdiv() {
+        val path = System.getenv("CITY_PACK")
+        val main = File("src/main/assets/bebus-data.json.gz")
+        assumeTrue("няма данни", path != null && File(path).exists() && main.exists())
+        val tt = mergeTimetables(main.inputStream().use { PackParser.parseGzip(it) }, listOf(File(path!!).inputStream().use { PackParser.parseGzip(it) }))
+        val r = Router(tt)
+        var date = LocalDate.now()
+        if (!tt.covers(date)) date = LocalDate.parse(tt.validFrom, Service.YMD)
+        val ndk = Place("НДК", 42.6847, 23.3190)
+        val plovdiv = Place("Пловдив, гара", 42.1365, 24.7420)
+        val t0 = System.nanoTime()
+        val js = r.search(ndk, plovdiv, date, 7 * 60, max = 4)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        println("НДК → Пловдив на $date: ${js.size} варианта за $ms ms")
+        js.forEach { j ->
+            println("   ${fmt(j.dep)}–${fmt(j.arr)} " + j.parts.joinToString(" | ") { p ->
+                when (p) {
+                    is Walk -> "пеша ${p.minutes} мин до ${p.toName}"
+                    is Leg -> "${tt.routes[p.trip.route].shortName.ifBlank { p.trip.number }} ${tt.stops[p.trip.stops[p.from]].name}→${tt.stops[p.trip.stops[p.to]].name}"
+                    else -> ""
+                }
+            })
+        }
+        assertTrue(js.isNotEmpty())
+    }
 }

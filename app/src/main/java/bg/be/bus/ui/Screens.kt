@@ -1,6 +1,18 @@
 package bg.be.bus.ui
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import bg.be.bus.core.Leg
+import bg.be.bus.core.Place
+import bg.be.bus.core.Walk
+import bg.be.bus.data.Places
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -133,8 +145,15 @@ fun SectionTitle(text: String) {
 
 fun tripLabel(tt: Timetable, run: Running): String {
     val r = tt.routes[run.trip.route]
-    val kind = if (r.isBus) "Автобус" else "Влак"
-    return "$kind ${run.trip.number}"
+    val kind = when {
+        r.type == 0 || r.type in 900..999 -> "Трамвай"
+        r.type == 1 || r.type in 400..499 -> "Метро"
+        r.type == 11 || r.type == 800 -> "Тролейбус"
+        r.isBus -> "Автобус"
+        else -> "Влак"
+    }
+    val no = if (r.type == 2 || r.type in 100..199) run.trip.number else r.shortName.ifBlank { run.trip.number }
+    return "$kind $no"
 }
 
 // ---------- без данни ----------
@@ -165,12 +184,12 @@ fun SearchScreen(state: AppState, tt: Timetable) {
 
     picking?.let { what ->
         StationPicker(tt, state, title = when (what) { "from" -> "Откъде"; "to" -> "Докъде"; else -> "Табло на гара" },
-            onClose = { picking = null }) { stop ->
-            state.prefs.addStop(stop.name)
+            places = what != "board", onClose = { picking = null }) { place ->
+            if (place.stop >= 0) state.prefs.addStop(place.name)
             when (what) {
-                "from" -> state.from = stop
-                "to" -> state.to = stop
-                else -> state.go(Screen.Board(stop, LocalDate.now(), nowMinutes()))
+                "from" -> state.from = place
+                "to" -> state.to = place
+                else -> if (place.stop >= 0) state.go(Screen.Board(tt.stops[place.stop], LocalDate.now(), nowMinutes()))
             }
             picking = null
         }
@@ -180,7 +199,7 @@ fun SearchScreen(state: AppState, tt: Timetable) {
     fun search() {
         val f = state.from ?: return
         val t = state.to ?: return
-        state.prefs.addTrip(f.name, t.name)
+        if (f.stop >= 0 && t.stop >= 0) state.prefs.addTrip(f.name, t.name)
         val time = state.time ?: if (state.date == LocalDate.now()) nowMinutes() else 0
         state.go(Screen.Results(f, t, state.date, time))
     }
@@ -228,7 +247,7 @@ fun SearchScreen(state: AppState, tt: Timetable) {
         val recent = state.prefs.recentTrips().mapNotNull { (a, b) ->
             val sa = tt.stops.firstOrNull { it.name == a }
             val sb = tt.stops.firstOrNull { it.name == b }
-            if (sa != null && sb != null) sa to sb else null
+            if (sa != null && sb != null) Place.of(sa) to Place.of(sb) else null
         }
         if (recent.isNotEmpty()) {
             item { SectionTitle("Последни") }
@@ -311,28 +330,77 @@ private fun StationField(label: String, value: String?, onClick: () -> Unit) {
 }
 
 @Composable
-fun StationPicker(tt: Timetable, state: AppState, title: String, onClose: () -> Unit, onPick: (Stop) -> Unit) {
+fun StationPicker(tt: Timetable, state: AppState, title: String, places: Boolean = true, onClose: () -> Unit, onPick: (Place) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var q by remember { mutableStateOf("") }
+    var addresses by remember { mutableStateOf<List<Place>>(emptyList()) }
+    var locating by remember { mutableStateOf(false) }
+    var locError by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val results = remember(q) {
         if (q.isBlank()) state.prefs.recentStops().mapNotNull { n -> tt.stops.firstOrNull { it.name == n } }
         else tt.searchStops(q)
     }
+    // Адресите се търсят, след като спреш да пишеш за малко.
+    LaunchedEffect(q) {
+        addresses = emptyList()
+        if (!places || q.trim().length < 3) return@LaunchedEffect
+        delay(600)
+        addresses = withContext(Dispatchers.IO) { Places.geocode(ctx, q.trim()) }
+    }
+    fun locate() {
+        locating = true
+        locError = null
+        scope.launch {
+            val p = Places.current(ctx)
+            locating = false
+            if (p != null) onPick(p) else locError = "Не мога да намеря местоположението. Включи местоположението на телефона."
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) locate() else locError = "Без разрешение за местоположение. Напиши адреса."
+    }
+
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar(title, onBack = onClose)
-        OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Име на гара (кирилица или латиница)") },
+        OutlinedTextField(q, { q = it }, singleLine = true,
+            placeholder = { Text(if (places) "Гара, спирка или адрес" else "Име на гара (кирилица или латиница)") },
             trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Изчисти") } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { results.firstOrNull()?.let(onPick) }),
+            keyboardActions = KeyboardActions(onDone = { (results.firstOrNull()?.let { Place.of(it) } ?: addresses.firstOrNull())?.let(onPick) }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus))
-        if (q.isBlank() && results.isNotEmpty()) Text("Последни", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, top = 12.dp))
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            items(results, key = { it.id }) { s ->
-                Text(s.name, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { onPick(s) }.padding(vertical = 12.dp, horizontal = 4.dp))
+            if (places && q.isBlank()) item {
+                Row(Modifier.fillMaxWidth().clickable {
+                    if (Places.hasPermission(ctx)) locate()
+                    else permission.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                }.padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("◎", color = Accent, fontSize = 18.sp, modifier = Modifier.width(28.dp))
+                    Text(if (locating) "Търся местоположението…" else "Моето местоположение", fontSize = 17.sp, color = Accent)
+                }
+                locError?.let { Text(it, color = Warn, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
                 HorizontalDivider(color = Line)
             }
-            if (q.isNotBlank() && results.isEmpty()) item { Text("Няма такава гара.", color = Muted, modifier = Modifier.padding(8.dp)) }
+            if (q.isBlank() && results.isNotEmpty()) item { Text("Последни", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 12.dp)) }
+            items(results, key = { it.id }) { s ->
+                Text(s.name, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { onPick(Place.of(s)) }.padding(vertical = 12.dp, horizontal = 4.dp))
+                HorizontalDivider(color = Line)
+            }
+            if (addresses.isNotEmpty()) {
+                item { Text("Адреси", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 12.dp)) }
+                items(addresses) { a ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(a) }.padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("⌂", color = Muted, fontSize = 16.sp, modifier = Modifier.width(28.dp))
+                        Text(a.name, fontSize = 16.sp)
+                    }
+                    HorizontalDivider(color = Line)
+                }
+            }
+            if (q.isNotBlank() && results.isEmpty() && addresses.isEmpty()) item {
+                Text(if (places) "Няма такава спирка. Търся адрес…" else "Няма такава гара.", color = Muted, modifier = Modifier.padding(8.dp))
+            }
         }
     }
 }
@@ -342,11 +410,23 @@ fun StationPicker(tt: Timetable, state: AppState, title: String, onClose: () -> 
 @Composable
 fun ResultsScreen(state: AppState, router: Router, s: Screen.Results) {
     var extra by remember(s) { mutableIntStateOf(0) }
-    val journeys = remember(s, extra, router) { router.search(s.from.id, s.to.id, s.date, s.time, max = 10 + extra) }
+    // Търсенето може да отнеме секунда-две (с градския транспорт), затова е във фонова нишка.
+    val result by produceState<List<Journey>?>(null, s, extra, router) {
+        value = null
+        value = withContext(Dispatchers.Default) { router.search(s.from, s.to, s.date, s.time, max = 10 + extra) }
+    }
+    val journeys = result ?: emptyList()
+    val loading = result == null
     Column(Modifier.fillMaxSize()) {
         TopBar("${s.from.name} → ${s.to.name}", "${dateLabel(s.date)}, от ${fmt(s.time)}", onBack = { state.back() })
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (journeys.isEmpty()) item {
+            if (loading) item {
+                Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Търся връзки…", color = Muted)
+                }
+            } else if (journeys.isEmpty()) item {
                 Text("Няма връзки след ${fmt(s.time)} за ${dateLabel(s.date)}.", modifier = Modifier.padding(top = 24.dp))
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = { state.back(); state.go(s.copy(date = s.date.plusDays(1), time = 0)) }) { Text("Виж следващия ден") }
@@ -369,8 +449,8 @@ fun JourneyCard(j: Journey, onClick: () -> Unit) {
             if (j.arr >= 1440 + (j.dep / 1440) * 1440) Badge("+1 ден", Warn)
         }
         Spacer(Modifier.height(4.dp))
-        Text("${fmtDuration(j.duration)} · " + if (j.transfers == 0) "директен" else "${j.transfers} прекачв.",
-            color = Muted, fontSize = 14.sp)
+        Text("${fmtDuration(j.duration)} · " + (if (j.transfers == 0) "без прекачване" else "${j.transfers} прекачв.") +
+            (if (j.walkMinutes > 0) " · пеша ${j.walkMinutes} мин" else ""), color = Muted, fontSize = 14.sp)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { j.legs.forEach { Badge(it.trip.number) } }
     }
@@ -379,31 +459,48 @@ fun JourneyCard(j: Journey, onClick: () -> Unit) {
 @Composable
 fun DetailsScreen(state: AppState, tt: Timetable, s: Screen.Details) {
     val j = s.journey
+    val first = j.parts.first().let { if (it is Walk) it.fromName else (it as Leg).let { l -> tt.stops[l.trip.stops[l.from]].name } }
+    val last = j.parts.last().let { if (it is Walk) it.toName else (it as Leg).let { l -> tt.stops[l.trip.stops[l.to]].name } }
     Column(Modifier.fillMaxSize()) {
-        TopBar("${tt.stops[j.legs.first().trip.stops[j.legs.first().from]].name} → ${tt.stops[j.legs.last().trip.stops[j.legs.last().to]].name}",
-            "${dateLabel(s.date)} · ${fmtDuration(j.duration)}", onBack = { state.back() })
+        TopBar("$first → $last", "${dateLabel(s.date)} · ${fmt(j.dep)}–${fmt(j.arr)} · ${fmtDuration(j.duration)}", onBack = { state.back() })
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            itemsIndexed(j.legs) { i, leg ->
-                if (i > 0) {
-                    val prev = j.legs[i - 1]
-                    val wait = leg.dep - prev.arr
-                    Text("Прекачване в ${tt.stops[leg.trip.stops[leg.from]].name} · $wait мин", color = Warn, fontSize = 14.sp,
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp))
-                }
-                BeCard(onClick = { state.go(Screen.TripView(leg.run, s.date, leg.from, leg.to)) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Badge(tripLabel(tt, leg.run))
-                        Spacer(Modifier.width(8.dp))
-                        Text("за ${leg.trip.headsign}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            itemsIndexed(j.parts) { i, part ->
+                val prev = j.parts.getOrNull(i - 1)
+                when (part) {
+                    is Walk -> Row(Modifier.padding(vertical = 12.dp, horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("🚶", fontSize = 18.sp, modifier = Modifier.width(32.dp))
+                        Column {
+                            Text("Пеша ${part.minutes} мин до ${part.toName}", fontSize = 15.sp)
+                            Text("${fmt(part.dep)} → ${fmt(part.arr)} · приблизително", color = Muted, fontSize = 12.sp)
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    StopRow(fmt(leg.dep), tt.stops[leg.trip.stops[leg.from]].name, bold = true)
-                    val mid = leg.to - leg.from - 1
-                    if (mid > 0) Text("   $mid междинни спирки · ${fmtDuration(leg.arr - leg.dep)}", color = Muted, fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 4.dp))
-                    StopRow(fmt(leg.arr), tt.stops[leg.trip.stops[leg.to]].name, bold = true)
-                    Text("Всички спирки →", color = Accent, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    is Leg -> {
+                        if (prev is Leg) {
+                            Text("Прекачване в ${tt.stops[part.trip.stops[part.from]].name} · ${part.dep - prev.arr} мин", color = Warn, fontSize = 14.sp,
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp))
+                        } else if (prev is Walk && part.dep - prev.arr > 0) {
+                            Text("Чакане ${part.dep - prev.arr} мин", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
+                        }
+                        BeCard(onClick = { state.go(Screen.TripView(part.run, s.date, part.from, part.to)) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Badge(tripLabel(tt, part.run), if (tt.routes[part.trip.route].type == 2 || tt.routes[part.trip.route].type in 100..199) Accent else Warn)
+                                Spacer(Modifier.width(8.dp))
+                                Text("за ${part.trip.headsign}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            StopRow(fmt(part.dep), tt.stops[part.trip.stops[part.from]].name, bold = true)
+                            val mid = part.to - part.from - 1
+                            if (mid > 0) Text("   $mid междинни спирки · ${fmtDuration(part.arr - part.dep)}", color = Muted, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 4.dp))
+                            StopRow(fmt(part.arr), tt.stops[part.trip.stops[part.to]].name, bold = true)
+                            Text("Всички спирки →", color = Accent, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        }
+                    }
                 }
+            }
+            if (j.walks.isNotEmpty()) item {
+                Spacer(Modifier.height(12.dp))
+                Text("Ходенето е по права линия с поправка, не по улиците.", color = Muted, fontSize = 12.sp)
             }
         }
     }
@@ -516,7 +613,7 @@ fun AboutScreen(state: AppState, tt: Timetable, onUpdate: () -> Unit) {
                 BeCard {
                     Text("Поверителност", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Без реклами, без акаунт и без проследяване. Търсенията остават само на телефона. Приложението сваля разписанието от GitHub и плочките на картата от OpenStreetMap.",
+                    Text("Без реклами, без акаунт и без проследяване. Търсенията остават на телефона. Местоположението се ползва само при „Моето местоположение“ и не се пази. Адресите се търсят чрез услугата на Android (Geocoder).",
                         color = Muted, fontSize = 14.sp)
                     TextButton(onClick = { open("https://buildenthusiast.github.io/bebus/") }) { Text("Политика за поверителност") }
                 }
