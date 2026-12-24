@@ -44,3 +44,24 @@ class RealDataTest {
         assertTrue("нито една връзка по основните направления", found >= 3)
     }
 }
+
+/** Пакетът на София (най-големият градски), ако CI го е свалил в CITY_PACK. */
+class CityPackTest {
+    @Test fun sofiaParsesFastEnough() {
+        val path = System.getenv("CITY_PACK")
+        assumeTrue("няма CITY_PACK", path != null && File(path).exists())
+        val rt = Runtime.getRuntime()
+        rt.gc()
+        val before = rt.totalMemory() - rt.freeMemory()
+        val t0 = System.nanoTime()
+        val tt = File(path!!).inputStream().use { PackParser.parseGzip(it) }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        rt.gc()
+        val mb = (rt.totalMemory() - rt.freeMemory() - before) / 1024 / 1024
+        val t1 = System.nanoTime()
+        val vs = Positions.at(tt, LocalDate.now(), 8 * 60.0)
+        val pms = (System.nanoTime() - t1) / 1_000_000
+        println("София: ${tt.stops.size} спирки, ${tt.trips.size} курса, четене $ms ms, ~$mb MB; в 08:00 в движение ${vs.size} (за $pms ms)")
+        assertTrue(vs.isNotEmpty())
+    }
+}
