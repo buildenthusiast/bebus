@@ -38,7 +38,10 @@ def main():
                 if not static:
                     continue
                 path = os.path.join(out, f"{city}.zip")
-                open(path, "wb").write(get(f"/download/{static[-1]['id']}", key, secret, binary=True))
+                data = get(f"/download/{static[-1]['id']}", key, secret, binary=True)
+                open(path, "wb").write(data)
+                if not zipfile.is_zipfile(path):
+                    print(f"{city}: не е ZIP, започва с: {data[:300]!r}", file=sys.stderr)
                 zipfile.ZipFile(path).testzip()
                 print(f"{city}: свален GTFS от НТД ({os.path.getsize(path) // 1024} KB)", file=sys.stderr)
                 found = True
