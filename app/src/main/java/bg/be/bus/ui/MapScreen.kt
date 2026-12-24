@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
 import bg.be.bus.data.Repo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -210,7 +211,9 @@ fun MapScreen(state: AppState, tt: Timetable) {
 
     Box(Modifier.fillMaxSize()) {
         AndroidView({ map }, Modifier.fillMaxSize())
-        Column(Modifier.fillMaxWidth()) {
+        // Тъмен преливащ фон зад заглавието, за да се чете върху картата.
+        Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            listOf(Color(0xF20E0F12), Color(0xCC0E0F12), Color.Transparent))).padding(bottom = 12.dp)) {
             TopBar("Карта", "$count в движение · позиции по разписание", onBack = { state.back() })
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = showTrains, onClick = { showTrains = !showTrains }, label = { Text("Влакове") })
