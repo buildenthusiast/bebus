@@ -73,7 +73,10 @@ object Repo {
     }
 
     /** Градовете с градски транспорт за картата (файлове bebus-city-<id>.json.gz в изданието „data“). */
-    val CITIES = listOf("sofia", "plovdiv", "varna", "burgas", "stara-zagora", "sliven", "yambol", "kazanlak", "dobrich", "pleven", "blagoevgrad", "aytos")
+    val CITIES = listOf(
+        "sofia", "plovdiv", "varna", "burgas", "ruse", "stara-zagora", "pleven", "sliven", "dobrich", "shumen",
+        "pernik", "haskovo", "yambol", "pazardzhik", "blagoevgrad", "veliko-tarnovo", "kazanlak", "silistra", "samokov", "aytos",
+    )
     private const val CITY_URL = "https://github.com/buildenthusiast/bebus/releases/download/data/bebus-city-%s.json.gz"
 
     /**
