@@ -40,7 +40,11 @@ object Repo {
     fun update(ctx: Context, current: Timetable?, force: Boolean = false): Timetable? {
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
-        if (!force && now - p.getLong("checked", 0) < CHECK_EVERY_MS) return null
+        // След нова версия на приложението проверява веднага, иначе най-много веднъж на 12 часа.
+        val installed = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        val newVersion = p.getLong("installed", -1) != installed
+        if (newVersion) p.edit().putLong("installed", installed).putLong("checked", 0).apply()
+        if (!force && !newVersion && now - p.getLong("checked", 0) < CHECK_EVERY_MS) return null
         val tmp = File(ctx.cacheDir, "$FILE.part")
         val c = URL(DATA_URL).openConnection() as HttpURLConnection
         try {

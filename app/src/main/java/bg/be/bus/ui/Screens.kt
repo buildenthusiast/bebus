@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import bg.be.bus.core.Leg
 import bg.be.bus.core.Place
 import bg.be.bus.core.Walk
@@ -409,11 +410,23 @@ fun StationPicker(tt: Timetable, state: AppState, title: String, places: Boolean
 @Composable
 fun ResultsScreen(state: AppState, router: Router, s: Screen.Results) {
     var extra by remember(s) { mutableIntStateOf(0) }
-    val journeys = remember(s, extra, router) { router.search(s.from, s.to, s.date, s.time, max = 10 + extra) }
+    // Търсенето може да отнеме секунда-две (с градския транспорт), затова е във фонова нишка.
+    val result by produceState<List<Journey>?>(null, s, extra, router) {
+        value = null
+        value = withContext(Dispatchers.Default) { router.search(s.from, s.to, s.date, s.time, max = 10 + extra) }
+    }
+    val journeys = result ?: emptyList()
+    val loading = result == null
     Column(Modifier.fillMaxSize()) {
         TopBar("${s.from.name} → ${s.to.name}", "${dateLabel(s.date)}, от ${fmt(s.time)}", onBack = { state.back() })
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (journeys.isEmpty()) item {
+            if (loading) item {
+                Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Търся връзки…", color = Muted)
+                }
+            } else if (journeys.isEmpty()) item {
                 Text("Няма връзки след ${fmt(s.time)} за ${dateLabel(s.date)}.", modifier = Modifier.padding(top = 24.dp))
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = { state.back(); state.go(s.copy(date = s.date.plusDays(1), time = 0)) }) { Text("Виж следващия ден") }
