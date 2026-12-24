@@ -36,6 +36,9 @@ jobs:
           BDZ_LICENSE: ${{ vars.BDZ_LICENSE }}
         run: tools/fetch_data.sh
 
+      - name: City pack for tests
+        run: curl -fsSL -o "$RUNNER_TEMP/sofia.json.gz" https://github.com/buildenthusiast/bebus/releases/download/data/bebus-city-sofia.json.gz || true
+
       - name: Signing key
         if: env.HAS_KEY == 'true'
         run: |
@@ -48,6 +51,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CITY_PACK: ${{ runner.temp }}/sofia.json.gz
         run: |
           chmod +x gradlew
           ./gradlew testReleaseUnitTest assembleRelease bundleRelease -PbuildNumber=${{ github.run_number }} --no-daemon

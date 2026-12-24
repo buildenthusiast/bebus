@@ -188,6 +188,26 @@ class Pack:
         print(f"{feed}: {len(raw)} спирки -> {len(set(stop_map.values()))} гари, {len(route_map)} линии, "
               f"{len(svc_map)} календара, {len(self.trips)} курса общо, пропуснати {skipped}", file=sys.stderr)
 
+    def keep_days(self, days: int):
+        """Оставя само курсовете, които се движат от вчера до след [days] дни (за градските пакети)."""
+        today = dt.date.today()
+        window = [(today + dt.timedelta(d)) for d in range(-1, days + 1)]
+
+        def runs(s):
+            start, end, wd, add, rem = s
+            for d in window:
+                ds = d.strftime("%Y%m%d")
+                if ds in rem:
+                    continue
+                if ds in add or (start and start <= ds <= end and wd[d.weekday()] == "1"):
+                    return True
+            return False
+
+        active = [runs(s) for s in self.services]
+        before = len(self.trips)
+        self.trips = [t for t in self.trips if active[t[0]]]
+        print(f"само {days} дни напред: {len(self.trips)} от {before} курса", file=sys.stderr)
+
     def drop_unused_stops(self):
         used = sorted({s for t in self.trips for s in t[4]})
         remap = {old: new for new, old in enumerate(used)}
@@ -212,6 +232,7 @@ def main():
     ap.add_argument("--feed", action="append", default=[])
     ap.add_argument("--source", action="append", default=[])
     ap.add_argument("--license", action="append", default=[])
+    ap.add_argument("--days", type=int, default=0, help="само курсовете за следващите N дни (0 = всички)")
     ap.add_argument("--feeds-tsv", help="файл с редове: zip<TAB>име<TAB>източник (от fetch_nap.py)")
     a = ap.parse_args()
     *feeds, out = a.inputs
@@ -236,6 +257,8 @@ def main():
             continue
         p.add_feed(f, (a.feed[i:i + 1] or [f"feed{i}"])[0], (a.source[i:i + 1] or [""])[0],
                    (a.license[i:i + 1] or [""])[0])
+    if a.days > 0:
+        p.keep_days(a.days)
     p.drop_unused_stops()
     if not p.trips:
         sys.exit("Няма нито един курс в пакета, спирам.")

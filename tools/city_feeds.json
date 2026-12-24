@@ -1,0 +1,12 @@
+{
+  "_comment": "Градски транспорт за картата в BE Bus: един пакет на град (bebus-city-<id>.json.gz в изданието data). Източниците са същите като в Transitous (CC-BY-4.0). Идентификаторите трябва да съвпадат с Repo.CITIES в приложението.",
+  "sofia": "https://gtfs.sofiatraffic.bg/api/v1/static",
+  "plovdiv": "https://gtfs.livetransport.eu/gtfs/plovdiv.zip",
+  "varna": "https://gtfs.livetransport.eu/gtfs/varna.zip",
+  "stara-zagora": "https://gtfs.livetransport.eu/gtfs/stara-zagora.zip",
+  "sliven": "https://gtfs.livetransport.eu/gtfs/sliven.zip",
+  "yambol": "https://gtfs.livetransport.eu/gtfs/yambol.zip",
+  "kazanlak": "https://gtfs.livetransport.eu/gtfs/kazanlak.zip",
+  "dobrich": "https://gtfs.livetransport.eu/gtfs/dobrich.zip",
+  "aytos": "https://transport.aytos.bg/gtfs/AytosGTFS.zip"
+}
