@@ -38,7 +38,7 @@ sealed interface Screen {
     data class Results(val from: Stop, val to: Stop, val date: LocalDate, val time: Int) : Screen
     data class Details(val journey: Journey, val date: LocalDate) : Screen
     data class Board(val stop: Stop, val date: LocalDate, val time: Int) : Screen
-    data class TripView(val run: Running, val date: LocalDate, val from: Int = -1, val to: Int = -1) : Screen
+    data class TripView(val run: Running, val date: LocalDate, val from: Int = -1, val to: Int = -1, val tt: Timetable? = null) : Screen
     data object About : Screen
     data object Map : Screen
 }
@@ -57,6 +57,10 @@ class AppState(val prefs: Prefs) {
     var date by mutableStateOf<LocalDate>(LocalDate.now())
     /** null = „сега“. */
     var time by mutableStateOf<Int?>(null)
+
+    /** Градски транспорт за картата (сваля се при поискване). */
+    var cities by mutableStateOf<List<Timetable>>(emptyList())
+    var citiesLoading by mutableStateOf(false)
 
     fun set(t: Timetable?) {
         tt = t
@@ -120,7 +124,7 @@ fun App() {
                     is Screen.Results -> ResultsScreen(state, router, s)
                     is Screen.Details -> DetailsScreen(state, tt, s)
                     is Screen.Board -> BoardScreen(state, tt, router, s)
-                    is Screen.TripView -> TripScreen(state, tt, s)
+                    is Screen.TripView -> TripScreen(state, s.tt ?: tt, s)
                     Screen.About -> AboutScreen(state, tt) { refresh(true) }
                     Screen.Map -> MapScreen(state, tt)
                 }

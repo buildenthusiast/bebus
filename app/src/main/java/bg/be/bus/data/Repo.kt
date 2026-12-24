@@ -67,4 +67,35 @@ object Repo {
             tmp.delete()
         }
     }
+
+    /** Градовете с градски транспорт за картата (файлове bebus-city-<id>.json.gz в изданието „data“). */
+    val CITIES = listOf("sofia", "plovdiv", "varna", "burgas", "stara-zagora", "sliven", "yambol", "kazanlak", "dobrich", "pleven", "blagoevgrad", "aytos")
+    private const val CITY_URL = "https://github.com/buildenthusiast/bebus/releases/download/data/bebus-city-%s.json.gz"
+
+    /**
+     * Зарежда градския транспорт: сваля файла на всеки град най-много веднъж на ден,
+     * а без интернет ползва записания. Град без файл се пропуска.
+     */
+    fun loadCities(ctx: Context): List<Timetable> {
+        val dir = File(ctx.filesDir, "cities").apply { mkdirs() }
+        val now = System.currentTimeMillis()
+        return CITIES.mapNotNull { id ->
+            val f = File(dir, "$id.json.gz")
+            if (!f.exists() || now - f.lastModified() > 24 * 60 * 60 * 1000L) {
+                runCatching {
+                    val c = URL(CITY_URL.format(id)).openConnection() as HttpURLConnection
+                    try {
+                        c.connectTimeout = 15000
+                        c.readTimeout = 60000
+                        if (c.responseCode == 200) {
+                            val tmp = File(dir, "$id.part")
+                            c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                            tmp.renameTo(f) || run { tmp.copyTo(f, true); tmp.delete() }
+                        } else if (c.responseCode == 404) f.delete()
+                    } finally { c.disconnect() }
+                }
+            }
+            if (f.exists()) runCatching { f.inputStream().use { PackParser.parseGzip(it) } }.getOrNull() else null
+        }
+    }
 }

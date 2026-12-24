@@ -20,4 +20,7 @@ class Prefs(ctx: Context) {
         val list = listOf(name) + recentStops().filter { it != name }
         p.edit().putString("stops", list.take(8).joinToString("\n")).apply()
     }
+
+    fun showCity(): Boolean = p.getBoolean("showCity", true)
+    fun setShowCity(v: Boolean) = p.edit().putBoolean("showCity", v).apply()
 }

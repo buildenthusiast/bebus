@@ -27,6 +27,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Color
+import bg.be.bus.data.Repo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -83,12 +91,27 @@ private fun nowMinute(): Double = LocalTime.now().let { it.hour * 60 + it.minute
  * Карта на всички влакове и автобуси в движение. Позициите са изчислени по разписанието
  * (между две спирки по права линия) и се опресняват на всеки 10 секунди.
  */
+/** Превозно средство заедно с разписанието, от което е (основното или градско). */
+private class MapVehicle(val tt: Timetable, val v: Vehicle, val city: Boolean) {
+    val key get() = "${System.identityHashCode(tt)}:${v.trip.id}:${v.run.offset}"
+    val isBus get() = city || tt.routes[v.trip.route].isBus
+}
+
+private val Traveled = Color(0xFFFF5A4E)
+private val Ahead = Color(0xFF3DDC84)
+
+/**
+ * Карта на всички влакове и автобуси в движение. Позициите са изчислени по разписанието
+ * (между две спирки по права линия) и се опресняват на всеки 10 секунди.
+ */
 @Composable
 fun MapScreen(state: AppState, tt: Timetable) {
     val ctx = LocalContext.current
-    var selected by remember { mutableStateOf<Vehicle?>(null) }
+    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf<MapVehicle?>(null) }
     var showTrains by remember { mutableStateOf(true) }
     var showBuses by remember { mutableStateOf(true) }
+    var showCity by remember { mutableStateOf(state.prefs.showCity()) }
     var count by remember { mutableStateOf(0) }
     var tick by remember { mutableStateOf(0) }
 
@@ -106,12 +129,18 @@ fun MapScreen(state: AppState, tt: Timetable) {
             minZoomLevel = 6.0
             controller.setZoom(7.4)
             controller.setCenter(GeoPoint(42.75, 25.3))
+            addMapListener(object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean { tick++; return false }
+                override fun onZoom(event: ZoomEvent?): Boolean { tick++; return false }
+            })
         }
     }
     val trainIcon = remember { dot(ctx, Accent.toArgb(), false) }
     val busIcon = remember { dot(ctx, BusColor.toArgb(), false) }
     val selIcon = remember { dot(ctx, Brand.toArgb(), true) }
-    val route = remember { Polyline(map).apply { outlinePaint.color = Brand.toArgb(); outlinePaint.strokeWidth = 6f } }
+    fun line(c: Color) = Polyline(map).apply { outlinePaint.color = c.toArgb(); outlinePaint.strokeWidth = 8f; outlinePaint.strokeCap = Paint.Cap.ROUND }
+    val doneLine = remember { line(Traveled) }
+    val aheadLine = remember { line(Ahead) }
     val markers = remember { ArrayList<Marker>() }
 
     DisposableEffect(Unit) {
@@ -121,36 +150,59 @@ fun MapScreen(state: AppState, tt: Timetable) {
     LaunchedEffect(Unit) {
         while (true) { delay(10_000); tick++ }
     }
-
-    // Опресняване на маркерите.
-    val selKey = selected?.let { it.trip.id * 2 + if (it.run.offset < 0) 1 else 0 }
-    LaunchedEffect(tick, showTrains, showBuses, selKey) {
-        val today = LocalDate.now()
-        val vs = Positions.at(tt, today, nowMinute()).filter {
-            val bus = tt.routes[it.trip.route].isBus
-            (bus && showBuses) || (!bus && showTrains)
+    // Градският транспорт се сваля отделно (по един файл на град), само ако е включен.
+    LaunchedEffect(showCity) {
+        state.prefs.setShowCity(showCity)
+        if (showCity && state.cities.isEmpty() && !state.citiesLoading) {
+            state.citiesLoading = true
+            val loaded = withContext(Dispatchers.IO) { Repo.loadCities(ctx) }
+            state.cities = loaded
+            state.citiesLoading = false
+            tick++
         }
-        count = vs.size
-        selected?.let { s -> selected = vs.firstOrNull { it.run.trip.id == s.run.trip.id && it.run.offset == s.run.offset } ?: s }
+    }
+
+    // Опресняване на маркерите (само видимите, за да не се бавят хилядите градски автобуси).
+    val selKey = selected?.key
+    LaunchedEffect(tick, showTrains, showBuses, showCity, selKey, state.cities) {
+        delay(150) // при местене на картата се опреснява, след като пръстът спре
+        val today = LocalDate.now()
+        val minute = nowMinute()
+        val box = map.boundingBox
+        val all = withContext(Dispatchers.Default) {
+            val main = Positions.at(tt, today, minute).map { MapVehicle(tt, it, false) }
+            val city = if (showCity) state.cities.flatMap { c -> Positions.at(c, today, minute).map { MapVehicle(c, it, true) } } else emptyList()
+            (main + city).filter { (it.isBus && showBuses) || (!it.isBus && showTrains) }
+        }
+        count = all.size
+        val sel = selected?.let { s -> all.firstOrNull { it.key == s.key } ?: s }
+        if (sel !== selected) selected = sel
+        val visible = all.filter { box.contains(it.v.lat, it.v.lon) || it.key == sel?.key }.take(1500)
         map.overlays.removeAll(markers.toSet())
         markers.clear()
-        val sel = selected
-        for (v in vs) {
-            val isSel = sel != null && v.run.trip.id == sel.run.trip.id && v.run.offset == sel.run.offset
+        for (mv in visible) {
+            val isSel = mv.key == sel?.key
             markers += Marker(map).apply {
-                position = GeoPoint(v.lat, v.lon)
+                position = GeoPoint(mv.v.lat, mv.v.lon)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = if (isSel) selIcon else if (tt.routes[v.trip.route].isBus) busIcon else trainIcon
+                icon = if (isSel) selIcon else if (mv.isBus) busIcon else trainIcon
                 setInfoWindow(null)
-                setOnMarkerClickListener { _, _ -> selected = v; true }
+                setOnMarkerClickListener { _, _ -> selected = mv; true }
             }
         }
-        map.overlays.remove(route)
+        map.overlays.remove(doneLine)
+        map.overlays.remove(aheadLine)
         if (sel != null) {
-            route.setPoints(sel.trip.stops.map { tt.stops[it] }.filter { it.lat != 0.0 }.map { GeoPoint(it.lat, it.lon) })
-            map.overlays.add(route)
+            // Изминатото (червено): от началната спирка до превозното средство; оставащото (зелено): до последната.
+            val pts = sel.v.trip.stops.map { sel.tt.stops[it] }
+            val here = GeoPoint(sel.v.lat, sel.v.lon)
+            val done = pts.subList(0, sel.v.next).filter { it.lat != 0.0 }.map { GeoPoint(it.lat, it.lon) } + here
+            val ahead = listOf(here) + pts.subList(sel.v.next, pts.size).filter { it.lat != 0.0 }.map { GeoPoint(it.lat, it.lon) }
+            doneLine.setPoints(done)
+            aheadLine.setPoints(ahead)
+            map.overlays.add(doneLine)
+            map.overlays.add(aheadLine)
         }
-        // Избраният най-отгоре.
         map.overlays.addAll(markers.sortedBy { it.icon === selIcon })
         map.invalidate()
     }
@@ -162,14 +214,16 @@ fun MapScreen(state: AppState, tt: Timetable) {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = showTrains, onClick = { showTrains = !showTrains }, label = { Text("Влакове") })
                 FilterChip(selected = showBuses, onClick = { showBuses = !showBuses }, label = { Text("Автобуси") })
+                FilterChip(selected = showCity, onClick = { showCity = !showCity },
+                    label = { Text(if (state.citiesLoading) "Градски…" else "Градски") })
             }
         }
-        selected?.let { v -> VehicleCard(state, tt, v, Modifier.align(Alignment.BottomCenter)) { selected = null } }
+        selected?.let { mv -> VehicleCard(state, mv.tt, mv.v, mv.city, Modifier.align(Alignment.BottomCenter)) { selected = null } }
     }
 }
 
 @Composable
-private fun VehicleCard(state: AppState, tt: Timetable, v: Vehicle, modifier: Modifier, onClose: () -> Unit) {
+private fun VehicleCard(state: AppState, tt: Timetable, v: Vehicle, city: Boolean, modifier: Modifier, onClose: () -> Unit) {
     val t = v.trip
     val r = v.run
     val first = tt.stops[t.stops.first()].name
@@ -178,12 +232,19 @@ private fun VehicleCard(state: AppState, tt: Timetable, v: Vehicle, modifier: Mo
     val route = tt.routes[t.route]
     val kind = when (route.shortName) {
         "БВ" -> "Бърз влак"; "ЕВ" -> "Експресен влак"; "ПВ" -> "Пътнически влак"; "КПВ" -> "Крайградски влак"
-        "МБВ" -> "Международен влак"; else -> if (route.isBus) "Автобус" else "Влак"
+        "МБВ" -> "Международен влак"
+        else -> when {
+            city && route.type == 0 -> "Трамвай ${route.shortName}"
+            city && route.type == 1 -> "Метро ${route.shortName}"
+            city && route.type == 11 -> "Тролейбус ${route.shortName}"
+            city || route.isBus -> "Автобус ${route.shortName}".trim()
+            else -> "Влак"
+        }
     }
     val agency = tt.agencies.getOrNull(route.agency).orEmpty()
     BeCard(modifier.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Badge(t.number, if (route.isBus) Warn else Accent)
+            Badge(t.number, if (city || route.isBus) Warn else Accent)
             Spacer(Modifier.width(8.dp))
             Text(kind, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             androidx.compose.material3.TextButton(onClick = onClose) { Text("✕", color = Muted) }
@@ -194,7 +255,7 @@ private fun VehicleCard(state: AppState, tt: Timetable, v: Vehicle, modifier: Mo
         Text(if (v.atStop) "Сега на спирка $next, тръгва в ${fmt(r.dep(v.next))}" else "Следваща спирка: $next в ${fmt(r.arr(v.next))}", fontSize = 14.sp)
         Text("Позицията е по разписание, без закъсненията.", color = Muted, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { state.go(Screen.TripView(r, LocalDate.now(), v.next.coerceAtMost(t.stops.size - 1), t.stops.size - 1)) }) {
+        OutlinedButton(onClick = { state.go(Screen.TripView(r, LocalDate.now(), v.next.coerceAtMost(t.stops.size - 1), t.stops.size - 1, tt)) }) {
             Text("Всички спирки")
         }
     }

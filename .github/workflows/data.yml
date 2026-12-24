@@ -29,6 +29,9 @@ jobs:
           NO_FALLBACK: "1"
         run: tools/fetch_data.sh
 
+      - name: City transport packs
+        run: tools/build_cities.sh data-build
+
       - name: Publish if changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,3 +48,7 @@ jobs:
             gh release upload data data-build/bebus-data.json.gz --clobber
             echo "Качено ново разписание."
           fi
+          # Градският транспорт: качва се всеки път (файловете са отделни и малко).
+          for f in data-build/bebus-city-*.json.gz; do
+            [ -e "$f" ] && gh release upload data "$f" --clobber
+          done
